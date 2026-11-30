@@ -81,13 +81,6 @@ jobs:
           echo "WRT_HASH=$(git log -1 --pretty=format:'%h')" >> $GITHUB_ENV
           echo "OPENWRT_PATH=$PWD" >> $GITHUB_ENV
 
-      - name: Cache
-        uses: stupidloud/cachewrtbuild@main
-        with:
-          ccache: true
-          mixkey: ${{env.TARGET}}-${{env.REPO_SOURCE}}-${{env.REPO_BRANCH}}-${{env.WRT_HASH}}-${{ hashFiles(inputs.CONFIG_FILE) }}
-          prefix: ${{ env.OPENWRT_PATH }}
-
       - name: Update Feeds
         run: |
           cd openwrt
@@ -132,9 +125,21 @@ jobs:
           make defconfig
           make download -j8
 
-      - name: Compute Rust toolchain cache key
-        id: rust_key
-        run: python3 scripts/RustToolchainCache.py key
+      - name: Compute build cache fingerprints
+        id: cache_keys
+        run: |
+          grep -qx 'CONFIG_CCACHE=y' openwrt/.config
+          python3 scripts/CacheFingerprint.py
+
+      - name: Restore build tools and target toolchain
+        id: toolchain_cache
+        continue-on-error: true
+        uses: stupidloud/cachewrtbuild@main
+        with:
+          ccache: true
+          skip: false
+          mixkey: ${{ steps.cache_keys.outputs.toolchain_key }}
+          prefix: ${{ env.OPENWRT_PATH }}
 
       - name: Restore Rust toolchain distributions
         id: rust_cache
@@ -142,7 +147,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.RUST_DIST_CACHE }}
-          key: ${{ steps.rust_key.outputs.key }}
+          key: ${{ steps.cache_keys.outputs.rust_key }}
 
       - name: Compile the firmware
         id: compile
@@ -154,13 +159,22 @@ jobs:
           echo "DATE=$(date +"%Y-%m-%d %H:%M:%S")" >> $GITHUB_ENV
           echo "FILE_DATE=$(date +"%Y%m%d_%H%M%S")" >> $GITHUB_ENV          
 
+      - name: Report cache usage
+        if: always()
+        run: |
+          echo "Toolchain/ccache restored: ${{ steps.toolchain_cache.outputs.hit }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Rust archive cache hit: ${{ steps.rust_cache.outputs.cache-hit }}" >> "$GITHUB_STEP_SUMMARY"
+          if [ -x openwrt/staging_dir/host/bin/ccache ]; then
+            CCACHE_DIR=/workdir/openwrt/.ccache openwrt/staging_dir/host/bin/ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Save Rust toolchain distributions
         if: success() && steps.rust_cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: ${{ env.RUST_DIST_CACHE }}
-          key: ${{ steps.rust_key.outputs.key }}
+          key: ${{ steps.cache_keys.outputs.rust_key }}
 
       - name: Organize files
         id: organize
@@ -171,6 +185,7 @@ jobs:
           # 给发布文件加时间戳，并同步 profiles.json 的文件引用。
           rm -rf packages
           cp "$GITHUB_WORKSPACE/openwrt/.config" build.config
+          cp "$GITHUB_WORKSPACE/cache-fingerprints.json" build-cache-fingerprints.json
           (cd "$GITHUB_WORKSPACE/openwrt" && ./scripts/diffconfig.sh) > build.diffconfig
           {
             printf 'build-config: %s\n' "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"

@@ -40,19 +40,8 @@ def configure(source):
 
 
 def cache_key(source):
-    # No upstream commit hash: unrelated source changes need not rebuild Rust.
-    # Full generated config and build rules prevent incompatible target reuse.
-    h = hashlib.sha256(b'rust-dist-v1\0')
-    for value in ('ImageOS', 'RUNNER_ARCH', 'REPO_URL', 'REPO_BRANCH', 'TARGET'):
-        h.update(f'{value}={os.environ.get(value, "")}\0'.encode())
-    paths = [source / '.config', source / 'rules.mk', Path(__file__).resolve(),
-             Path(__file__).with_name('BuildCompatibility.py')]
-    for directory in ('feeds/packages/lang/rust', 'include', 'toolchain'):
-        paths.extend(p for p in (source / directory).rglob('*') if p.is_file())
-    for path in sorted(paths, key=lambda p: str(p)):
-        label = str(path.relative_to(source)) if path.is_relative_to(source) else path.name
-        h.update(label.encode() + b'\0' + path.read_bytes() + b'\0')
-    return 'rust-dist-v1-' + h.hexdigest()
+    from CacheFingerprint import fingerprints
+    return fingerprints(source)['rust_key']
 
 
 def transfer(mode, dist):

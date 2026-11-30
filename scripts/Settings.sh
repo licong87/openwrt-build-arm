@@ -26,6 +26,10 @@ echo "📌 [1/9] 配置 LuCI 基础环境..."
 echo "CONFIG_PACKAGE_luci=y" >> .config
 echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
 
+# 开启编译器实际使用的缓存，路径与工作流保存的目录一致。
+sed -i '/^CONFIG_CCACHE=/d; /^# CONFIG_CCACHE is not set$/d; /^CONFIG_CCACHE_DIR=/d; /^CONFIG_DEVEL=/d; /^# CONFIG_DEVEL is not set$/d' .config
+printf '%s\n' 'CONFIG_DEVEL=y' 'CONFIG_CCACHE=y' 'CONFIG_CCACHE_DIR="/workdir/openwrt/.ccache"' >> .config
+
 
 # Argon 默认启用必应每日壁纸；保留配置升级时尊重已有选择。
 argon_root=package/luci-theme-argon/root

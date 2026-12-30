@@ -51,6 +51,21 @@ class FingerprintTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.source), *args], check=True,
                        stdout=subprocess.DEVNULL)
 
+    def test_packaging_only(self):
+        for name in ['image.mk', 'image-commands.mk', 'package-pack.mk']:
+            self.write('include/' + name, 'packaging change')
+        self.git('add', 'include')
+        self.assertEqual(self.base, fingerprints(self.source))
+
+    def test_native_rust(self):
+        (self.source / 'feeds/packages/lang/rust/Makefile').unlink()
+        self.assertFalse(fingerprints(self.source)['rust_key'])
+        self.write('tools/rust/Makefile', 'native')
+        self.git('add', 'tools')
+        self.assertFalse(fingerprints(self.source)['rust_key'])
+        self.write('.config', self.config + 'CONFIG_USE_RUST_BUILD=y\n')
+        self.assertTrue(fingerprints(self.source)['rust_key'])
+
     def test_application_changes_do_not_invalidate(self):
         self.write('.config', self.config + 'CONFIG_PACKAGE_example=y\n'
                    'CONFIG_LUCI_LANG_en=y\nCONFIG_NIKKI_EXTRA_FEATURE=y\n')

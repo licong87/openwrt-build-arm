@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from CacheFingerprint import rust_makefile
 import re
 import shutil
 import sys
@@ -18,20 +19,28 @@ def digest(path):
 
 
 def configure(source):
-    makefile = source / 'feeds/packages/lang/rust/Makefile'
+    makefile = rust_makefile(source)
     if not makefile.exists():
         return
     text = makefile.read_text()
     if 'RustToolchainCache.py" restore' in text:
         return
     match = re.search(r'^define Host/Compile\n(.*?)^endef$', text, re.M | re.S)
-    if not match:
-        raise SystemExit('Rust Host/Compile format changed; review cache integration')
+    if not match or 'x.py' not in match[1] or 'dist ' not in match[1]:
+        print('::warning::Unknown Rust recipe, keeping upstream build')
+        return
     command = match[1].rstrip()
+    if any(not line.endswith(chr(92)) for line in command.splitlines()[:-1]):
+        print('::warning::Multi-command Rust recipe, keeping upstream build')
+        return
+    # GNU make interprets + only at the start of the full recipe.
+    prefix = '+' if command.startswith('\t+') else ''
+    if prefix:
+        command = command.replace('\t+', '\t', 1)
     # Keep the feed's complete build command (flags, targets and environment).
     wrapped = (
         'define Host/Compile\n'
-        '\tif $(PYTHON) "$(GITHUB_WORKSPACE)/scripts/RustToolchainCache.py" restore "$(HOST_BUILD_DIR)/build/dist"; then \\\n'
+        '\t' + prefix + 'if $(PYTHON) "$(GITHUB_WORKSPACE)/scripts/RustToolchainCache.py" restore "$(HOST_BUILD_DIR)/build/dist"; then \\\n'
         '\t\t:; \\\n'
         '\telse \\\n' + command + ' && \\\n'
         '\t\t{ $(PYTHON) "$(GITHUB_WORKSPACE)/scripts/RustToolchainCache.py" save "$(HOST_BUILD_DIR)/build/dist" || echo "Rust cache save failed; build remains valid"; }; \\\n'

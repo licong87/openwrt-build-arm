@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Apply narrow build fixes after feeds are installed, before make defconfig."""
 from pathlib import Path
+from CacheFingerprint import rust_makefile
 import re
 
 source = Path('openwrt')
@@ -9,7 +10,7 @@ if not (source / 'package').is_dir():
 
 # Rust CI LLVM artifacts expire (1.96.0 currently returns HTTP 404).
 # Build the bundled LLVM instead; keep the feed's Rust version and hashes.
-rust = source / 'feeds/packages/lang/rust/Makefile'
+rust = rust_makefile(source)
 if rust.exists():
     text = rust.read_text()
     updated = text.replace('--set=llvm.download-ci-llvm=true',

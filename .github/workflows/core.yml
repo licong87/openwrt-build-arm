@@ -128,11 +128,17 @@ jobs:
       - name: Compute build cache fingerprints
         id: cache_keys
         run: |
-          grep -qx 'CONFIG_CCACHE=y' openwrt/.config
-          python3 scripts/CacheFingerprint.py
+          if ! python3 scripts/CacheFingerprint.py; then
+            echo "::warning::Cache fingerprint unavailable, building without shared caches"
+            echo '{"cache":"disabled"}' > cache-fingerprints.json
+            echo 'toolchain_key=' >> "$GITHUB_OUTPUT"
+            echo 'rust_key=' >> "$GITHUB_OUTPUT"
+            echo 'RUST_CACHE_KEY=' >> "$GITHUB_ENV"
+          fi
 
       - name: Restore build tools and target toolchain
         id: toolchain_cache
+        if: steps.cache_keys.outputs.toolchain_key != ''
         continue-on-error: true
         uses: stupidloud/cachewrtbuild@main
         with:
@@ -143,6 +149,7 @@ jobs:
 
       - name: Restore Rust toolchain distributions
         id: rust_cache
+        if: steps.cache_keys.outputs.rust_key != ''
         continue-on-error: true
         uses: actions/cache/restore@v4
         with:
@@ -160,6 +167,7 @@ jobs:
           echo "FILE_DATE=$(date +"%Y%m%d_%H%M%S")" >> $GITHUB_ENV          
 
       - name: Report cache usage
+        continue-on-error: true
         if: always()
         run: |
           echo "Toolchain/ccache restored: ${{ steps.toolchain_cache.outputs.hit }}" >> "$GITHUB_STEP_SUMMARY"
@@ -169,7 +177,7 @@ jobs:
           fi
 
       - name: Save Rust toolchain distributions
-        if: success() && steps.rust_cache.outputs.cache-hit != 'true'
+        if: success() && steps.cache_keys.outputs.rust_key != '' && steps.rust_cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -216,12 +224,12 @@ jobs:
 
       - name: Release Firmware
         id: release
-        uses: softprops/action-gh-release@v2.1.0
-        if: steps.compile.outputs.status == 'success' && !cancelled()
-        with:
-          tag_name: ${{ env.TARGET }}_${{ env.FILE_DATE }}_${{ github.run_number }}_${{ github.run_attempt }}
-          files: ${{ env.FIRMWARE }}/*
-          body: |
+        if: success() && steps.organize.outputs.status == 'success'
+        run: python3 scripts/PublishFirmware.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ env.TARGET }}_${{ env.FILE_DATE }}_${{ github.run_number }}_${{ github.run_attempt }}
+          NOTES: |
             🌐 **【设备默认信息】**
             后台地址：`192.168.1.1`
             默认密码：无 (留空直接登录)

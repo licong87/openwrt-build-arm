@@ -30,7 +30,12 @@ def config_values(source):
     return dict(sorted(values.items()))
 
 
-def tree_hash(root, paths):
+def rust_makefile(source):
+    native = source / 'tools/rust/Makefile'
+    return native if native.is_file() else source / 'feeds/packages/lang/rust/Makefile'
+
+
+def tree_hash(root, paths, exclude=()):
     h = hashlib.sha256()
     files = set()
     for relative in paths:
@@ -42,6 +47,7 @@ def tree_hash(root, paths):
             files.update(root / os.fsdecode(p) for p in names.split(b'\0') if p)
         elif path.is_file():
             files.add(path)
+    files.difference_update(root / name for name in exclude)
     if not files:
         raise ValueError(f'No build rules found: {paths}')
     for path in sorted(files):
@@ -61,16 +67,24 @@ def fingerprints(source):
     components = {
         'environment': sha(json.dumps(environment, sort_keys=True).encode()),
         'target_config': sha(json.dumps(config, sort_keys=True).encode()),
-        'build_rules': tree_hash(source, ['rules.mk', 'include']),
+        'build_rules': tree_hash(source, ['rules.mk', 'include'], (
+            'include/image.mk', 'include/image-commands.mk', 'include/package-pack.mk')),
         'tools': tree_hash(source, ['tools']),
         'toolchain': tree_hash(source, ['toolchain']),
         'target_rules': tree_hash(source, [f'target/linux/{board}/Makefile',
                                           f'target/linux/{board}/{subtarget}/target.mk']),
     }
     toolchain = sha(json.dumps(components, sort_keys=True).encode())
-    rust_dir = source / 'feeds/packages'
+    makefile = rust_makefile(source)
     rust = dict(components)
-    rust['rust_package'] = tree_hash(rust_dir, ['lang/rust'])
+    enabled = makefile.is_file()
+    if makefile == source / 'tools/rust/Makefile':
+        enabled = config.get('USE_RUST_BUILD') == 'y'
+        rust['rust_package'] = 'tools/rust'  # already hashed in tools
+    elif enabled:
+        rust['rust_package'] = tree_hash(source / 'feeds/packages', ['lang/rust'])
+    if not enabled:
+        print('Rust archive cache disabled: no supported source build')
     rust['rust_cache_logic'] = sha(Path(__file__).with_name('RustToolchainCache.py').read_bytes())
     rust['compatibility'] = sha(Path(__file__).with_name('BuildCompatibility.py').read_bytes())
     # The algorithm is versioned; diagnostic-only changes do not invalidate caches.
@@ -78,7 +92,7 @@ def fingerprints(source):
         'schema': 2, 'config': config, 'environment': environment,
         'components': components, 'rust_components': rust,
         'toolchain_key': 'toolchain-v2-' + toolchain,
-        'rust_key': 'rust-dist-v2-' + sha(json.dumps(rust, sort_keys=True).encode()),
+        'rust_key': 'rust-dist-v2-' + sha(json.dumps(rust, sort_keys=True).encode()) if enabled else '',
     }
 
 
